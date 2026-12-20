@@ -14,10 +14,12 @@ Android
 - Tap: `adb shell input tap X Y` - Swipe/scroll: `adb shell input swipe X1 Y1 X2 Y2 400`
 - Back: `adb shell input keyevent KEYCODE_BACK` - Type: `python3 scripts/android/type.py "text"`
 iOS
-- See the screen: `python3 scripts/ios/screen.py results/<persona> <NN>` (positions in points).
-- `bash scripts/ios/gesture.sh tap X Y | scroll down | back | dismiss-sheet | enter | relaunch`
-- Type: `python3 scripts/ios/type.py "text"` (tap the field first). It pastes: if iOS asks to
+- See the screen: `/opt/mat/act see NN` (NN = 01, 02...; positions in points). Read the PNG it
+  writes (`results/<persona>/NN.png`), then the element list.
+- `/opt/mat/act tap X Y | long-press X Y | swipe X1 Y1 X2 Y2 | scroll down | scroll up | back | dismiss-sheet | enter | relaunch`
+- Type: `/opt/mat/act type "text"` (tap the field first). It pastes: if iOS asks to
   paste from "CoreSimulatorBridge", tap Allow Paste. That alert comes from the tool, not the app.
+  Plain `axe`, `xcrun` and any other command are refused.
 Web (the site in the phone's browser)
 - See the screen: `python3 scripts/web/screen.py results/<persona> <NN>` (positions in CSS pixels).
   It also prints the address, how far the page is scrolled and what went wrong since the last one.
