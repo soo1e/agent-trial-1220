@@ -155,6 +155,20 @@ jobs:
           path: ~/.npm
           key: npm-android-${{ hashFiles('**/package-lock.json') }}
           restore-keys: npm-android-
+      # Gradle downloads kept between runs: only caches/modules-2 and wrapper/dists of the custom
+      # build's GRADLE_USER_HOME, i.e. packages fetched from public repositories. Never build outputs,
+      # gradle.properties or anything from the app source; the tester jobs do not restore it.
+      - uses: actions/cache/restore@v4
+        id: matgradle
+        with:
+          path: |
+            ${{ runner.temp }}/matgradle/caches/modules-2/files-2.1
+            ${{ runner.temp }}/matgradle/caches/modules-2/metadata-2.*
+            ${{ runner.temp }}/matgradle/wrapper/dists
+          key: matgradle-v1-${{ hashFiles('src/**/package-lock.json') }}-${{ github.run_id }}
+          restore-keys: |
+            matgradle-v1-${{ hashFiles('src/**/package-lock.json') }}-
+            matgradle-v1-
       - name: Build APK (any framework, log kept private)
         env:
           APP_DIR: ${{ inputs.source_repo != '' && format('src/{0}', inputs.app_dir) || inputs.app_dir }}
@@ -164,6 +178,18 @@ jobs:
           ARTIFACT: ${{ inputs.apk_path }}
           FRAMEWORK: ${{ inputs.framework }}   # through env, like the others: ${{ }} in run: is shell
         run: bash scripts/build/android.sh "$APP_DIR" "$FRAMEWORK"
+      - name: Gradle downloads to keep?
+        id: matgradle_keep
+        if: always()
+        run: if [ -d "$RUNNER_TEMP/matgradle/caches/modules-2/files-2.1" ]; then echo keep=yes >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/cache/save@v4   # also after a failed build: the downloads that did arrive are kept
+        if: always() && steps.matgradle_keep.outputs.keep == 'yes'
+        with:
+          path: |
+            ${{ runner.temp }}/matgradle/caches/modules-2/files-2.1
+            ${{ runner.temp }}/matgradle/caches/modules-2/metadata-2.*
+            ${{ runner.temp }}/matgradle/wrapper/dists
+          key: ${{ steps.matgradle.outputs.cache-primary-key }}
       # Public: which source was built and the hash of the APK, nothing from inside it
       - name: What was built
         id: built
