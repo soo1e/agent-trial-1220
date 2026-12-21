@@ -9,10 +9,12 @@ verifiably. Play the persona honestly (patience, skills, goal), but stay a teste
 
 ## Tools (only these)
 Android
-- See the screen: `python3 scripts/android/screen.py results/<persona> <NN>` (NN = 01, 02...).
-  Read the PNG it writes, then the element list (centres in real pixels).
-- Tap: `adb shell input tap X Y` - Swipe/scroll: `adb shell input swipe X1 Y1 X2 Y2 400`
-- Back: `adb shell input keyevent KEYCODE_BACK` - Type: `python3 scripts/android/type.py "text"`
+- See the screen: `/opt/mat/act see NN` (NN = 01, 02...). Read the PNG it writes
+  (`results/<persona>/NN.png`), then the element list (centres in real pixels).
+- Tap: `/opt/mat/act tap X Y` - Swipe/scroll: `/opt/mat/act swipe X1 Y1 X2 Y2 400`
+- Back: `/opt/mat/act back` - Enter: `/opt/mat/act enter` - Restart the app: `/opt/mat/act relaunch`
+- Type: `/opt/mat/act type "text"` (tap the field first; ASCII only, accents are dropped).
+  Plain `adb` and any other command are refused.
 iOS
 - See the screen: `/opt/mat/act see NN` (NN = 01, 02...; positions in points). Read the PNG it
   writes (`results/<persona>/NN.png`), then the element list.

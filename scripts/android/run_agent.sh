@@ -60,6 +60,17 @@ if [ -n "${NETWORK:-}" ]; then
     fi
   fi
 fi
+# From here the emulator resolves only the staging API name (same dnsmasq as block_hosts above):
+# outside pages and the production names do not load, so their text cannot steer the tester.
+# IP-literal addresses are not covered.
+ALLOW_HOST=api-staging.mogoo.co.kr
+printf 'listen-address=127.0.0.1\nbind-interfaces\nno-resolv\naddress=/#/0.0.0.0\naddress=/#/::\nserver=/%s/8.8.8.8\nserver=/%s/1.1.1.1\n' "$ALLOW_HOST" "$ALLOW_HOST" | sudo tee /etc/dnsmasq.d/block.conf >/dev/null
+sudo systemctl restart dnsmasq || { echo "::error::dnsmasq did not restart with the allow list"; exit 1; }
+dns_ip() { adb shell ping -c 1 -W 2 "$1" 2>&1 | head -1 | grep -oE '\(([0-9]{1,3}\.){3}[0-9]{1,3}\)' | tr -d '()'; }
+for h in example.com admin.mogoo.co.kr api.mogoo.co.kr mogoo.co.kr; do
+  case "$(dns_ip "$h")" in ""|0.0.0.0|127.*) ;; *) echo "::error::a name outside the allow list resolves from the emulator: aborting"; exit 1 ;; esac
+done
+case "$(dns_ip "$ALLOW_HOST")" in ""|0.0.0.0|127.*) echo "::error::the allowed API name does not resolve from the emulator: aborting"; exit 1 ;; esac
 adb emu geo fix "${GEO#*,}" "${GEO%,*}" >/dev/null 2>&1   # longitude first
 adb shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 adb logcat -c; sleep 5
@@ -116,9 +127,12 @@ fi
 ECR_REAL_ADB="$(command -v adb)"
 export ECR_REAL_ADB
 # The app under test writes the text this agent reads, so a tool grant is a trust boundary.
-# Read is the files the briefs name (not the workspace: .git/config holds a token), writes stay
-# in results/. No `cat`: Read covers the same files.
-ALLOWED="Bash(adb:*),Bash(python3 scripts/android/screen.py:*),Bash(python3 scripts/android/type.py:*),Bash(sleep:*),Bash(ls:*),Bash(mkdir:*),Read(AGENT_BRIEF.md),Read(briefs/**),Read(personas.json),Read(bug_report.md),Read(results/**),Write(./results/**),Edit(./results/**)"
+# The phone is driven only by /opt/mat/act: root-owned, an absolute path, settings in root-owned
+# /opt/mat/conf (scripts/mat_lock.sh, below). A file the agent writes under results/, or a `cd`,
+# cannot change what runs. Writes stay in results/; Claude Code itself lets read-only commands
+# (cd, ls, cat...) and Read run inside the workspace, which holds no key (checkout without token).
+ALLOWED="Bash(/opt/mat/act:*),Bash(sleep:*),Read(AGENT_BRIEF.md),Read(briefs/**),Read(personas.json),Read(bug_report.md),Read(results/**),Write(./results/**),Edit(./results/**)"
+DENIED="Bash(ps:*),Bash(pgrep:*),Bash(lsof:*),Bash(sysctl:*),Bash(env:*),Bash(printenv:*)"
 SETTINGS="Device: ${DEVICE}, font scale x${FONT_SCALE:-1.0}, theme ${THEME:-light}${A11Y}, language $LOCALE."
 CODE=0
 # One agent: agent_run <model> <max turns> <prompt>. Claude Code, Codex CLI with model codex:<model> or
@@ -134,8 +148,13 @@ agent_run() {
       --allowed "$ALLOWED" --events results/agent-events.jsonl --prompt "$3" \
       > results/agent-output.json 2> results/agent-errors.txt
   else
-    PATH="$PWD/scripts/android/shim:$PATH" claude -p "$3" \
-      --model "$1" --max-turns "$2" --output-format json --tools "$AGENT_TOOLS" --allowedTools "$ALLOWED" --system-prompt "$AGENT_SYSTEM_PROMPT" \
+    # Claude starts with a short env: no Actions runtime token, no other key; SUBPROCESS_ENV_SCRUB
+    # keeps its own token out of the commands it runs. Its temp files go outside results/.
+    env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 CI=true TMPDIR="$CLAUDE_TMP" \
+      CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-}" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 \
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 FORCE_PROMPT_CACHING_5M="${FORCE_PROMPT_CACHING_5M:-1}" \
+      claude -p "$3" \
+      --model "$1" --max-turns "$2" --output-format json --tools "$AGENT_TOOLS" --allowedTools "$ALLOWED" --disallowedTools "$DENIED" --system-prompt "$AGENT_SYSTEM_PROMPT" \
       > results/agent-output.json 2> results/agent-errors.txt
   fi
 }
@@ -151,6 +170,13 @@ map_agent() {
   python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || true
   python3 scripts/ecr_trace.py "$dir" --persona "$PERSONA" --app-id "$APP_ID" --agent-output results/agent-output.json || true
 }
+# The runner reads these files after the step (env, path, outputs of the next steps): keep them as
+# they are now and put them back when this script ends, whatever was written into them meanwhile.
+MAT_KEEP=$(mktemp -d)
+mat_files() { printf '%s\n' "${GITHUB_ENV:-}" "${GITHUB_PATH:-}" "${GITHUB_OUTPUT:-}" "${GITHUB_STATE:-}" "${GITHUB_STEP_SUMMARY:-}"; }
+while IFS= read -r f; do [ -n "$f" ] || continue; if [ -f "$f" ]; then cp "$f" "$MAT_KEEP/${f##*/}"; else : > "$MAT_KEEP/${f##*/}"; fi; done < <(mat_files)
+mat_restore() { while IFS= read -r f; do [ -n "$f" ] && [ -f "$MAT_KEEP/${f##*/}" ] && cat "$MAT_KEEP/${f##*/}" > "$f"; done < <(mat_files); }
+trap mat_restore EXIT
 case "${MAP:-none}" in
   robot|robot+agent|robot+haiku)
     PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/android/crawl.py "results/$PERSONA" --app-id "$APP_ID" --persona "$PERSONA" || true
@@ -180,15 +206,27 @@ case "${MAP:-none}" in
     python3 scripts/map_stats.py "results/$PERSONA" --agent-output results/agent-output.json --haiku-output results/agent-output-haiku.json || true ;;
   *)
     source scripts/llm_env.sh || exit 1
+    # This copy runs Claude Code only: the other agents would not get the limits of agent_run.
+    if [ "${AGENT_CLI:-claude}" != claude ] || [ -n "${LLM_BASE_URL:-}" ]; then
+      echo "::error::this copy runs Claude Code only (no codex, opencode or llm_base_url)"; exit 1
+    fi
     ECR_ACTION_LOG="$PWD/results/$PERSONA/actions.tsv"
     export ECR_ACTION_LOG
     : > "$ECR_ACTION_LOG"
+    MAT_TMP=$(mktemp -d); CLAUDE_TMP=$(mktemp -d)   # outside results/, where the agent can write
+    bash scripts/mat_lock.sh android "PERSONA=$PERSONA" "APP_ID=$APP_ID" "ADB=$ECR_REAL_ADB" "MATTMP=$MAT_TMP" \
+      "COLOR_FILTER=${COLOR_FILTER:-}" "ACTION_LOG=$ECR_ACTION_LOG" "TOOLPATH=$(dirname "$(command -v python3)")" || exit 1
     agent_run "${MODEL:-sonnet}" 400 "Read $BRIEF and personas.json, then do the mission until the final report. PERSONA=$PERSONA PLATFORM=android APP_ID=$APP_ID. $SETTINGS Report anything that does not fit this screen (cut text, off-screen buttons, broken layout)."
     CODE=$?
-    python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || true
-    python3 scripts/ecr_trace.py "results/$PERSONA" --persona "$PERSONA" --app-id "$APP_ID" --agent-output results/agent-output.json || true   # never fails the run
+    mat_restore; trap - EXIT   # before the job summary row below, which must stay
+    # From here no key: what runs next is the root-owned copy, in a fresh env
+    unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY LLM_API_KEY OPENAI_API_KEY
+    mat_py() { env -i PATH="$PATH" HOME="$HOME" GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-}" \
+      AGENT_CLI=claude "$(sed -n 's/^PY=//p' /opt/mat/conf)" -I -X utf8 /opt/mat/pyrun.py "$@"; }
+    mat_py /opt/mat/scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || true
+    mat_py /opt/mat/scripts/ecr_trace.py "results/$PERSONA" --persona "$PERSONA" --app-id "$APP_ID" --agent-output results/agent-output.json || true   # never fails the run
     # When traces are kept for this persona and app (traces/<app>/<persona>/): did the agent reach their last screen?
-    python3 scripts/goal_check.py "results/$PERSONA" --persona "$PERSONA" --app-id "$APP_ID" || true
+    mat_py /opt/mat/scripts/goal_check.py "results/$PERSONA" --persona "$PERSONA" --app-id "$APP_ID" || true
     ;;
 esac
 if [ -n "$REC" ]; then
