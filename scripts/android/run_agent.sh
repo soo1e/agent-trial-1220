@@ -148,10 +148,13 @@ agent_run() {
       --allowed "$ALLOWED" --events results/agent-events.jsonl --prompt "$3" \
       > results/agent-output.json 2> results/agent-errors.txt
   else
-    # Claude starts with a short env: no Actions runtime token, no other key; SUBPROCESS_ENV_SCRUB
-    # keeps its own token out of the commands it runs. Its temp files go outside results/.
+    # Claude starts with a short env: no Actions runtime token, no other key. Its temp files go
+    # outside results/. Claude Code does not pass CLAUDE_CODE_OAUTH_TOKEN to the commands it runs.
+    # No CLAUDE_CODE_SUBPROCESS_ENV_SCRUB here: on Linux it puts every Bash command in a sandbox with
+    # its own localhost (bubblewrap + socat, and it ignores sandbox.excludedCommands), where
+    # /opt/mat/act cannot reach the adb server on the runner's 127.0.0.1:5037.
     env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 CI=true TMPDIR="$CLAUDE_TMP" \
-      CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-}" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 \
+      CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-}" \
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 FORCE_PROMPT_CACHING_5M="${FORCE_PROMPT_CACHING_5M:-1}" \
       claude -p "$3" \
       --model "$1" --max-turns "$2" --output-format json --tools "$AGENT_TOOLS" --allowedTools "$ALLOWED" --disallowedTools "$DENIED" --system-prompt "$AGENT_SYSTEM_PROMPT" \
