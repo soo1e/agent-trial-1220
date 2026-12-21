@@ -10,8 +10,12 @@ The rules below are about THIS app. Where they differ from `AGENT_BRIEF.md`, the
 - This is a TEST build connected to a TEST server. Nothing here is real: no real money, no real customers.
 
 ## Sign-up
-- Sign up with e-mail only: `mat1220-<persona>@example.com` (for example `mat1220-clara@example.com`).
-  If it is refused, change ONE thing: `mat1220-<persona>-2@example.com`.
+- Where: tap "이메일로 로그인", then the small "이메일로 가입" link at the very bottom of that screen
+  (below "회원가입"). The other "회원가입" starts a phone sign-up, which cannot work on this test
+  server (no text messages are sent): do not use it.
+- If a phone verification screen appears after sign-up, tap "나중에 하기" and go on.
+- Sign up with e-mail only: `mat1221-<persona>@example.com` (for example `mat1221-clara@example.com`).
+  If it is refused, change ONE thing: `mat1221-<persona>-2@example.com`.
 - Choose a password yourself (at least 8 characters, letters and digits) and write it in your report.
 - If the app asks for a name and a birth date: name `테스트`, birth date 1990-01-01.
   Do not use any other personal data.
